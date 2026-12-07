@@ -1,0 +1,53 @@
+import os
+from openai import OpenAI
+from context import TWIN_SYSTEM_PROMPT
+from tools import tools, handle_tool_calls
+from styles import CSS, JS, EXAMPLES
+from dotenv import load_dotenv
+import gradio as gr
+
+load_dotenv(override=True)
+
+MODEL_NAME = "openai/gpt-oss-20b"
+
+openai = OpenAI(
+    api_key=os.getenv("GROQ_API_KEY"),
+    base_url="https://api.groq.com/openai/v1",
+)
+
+system = [{"role": "system", "content": TWIN_SYSTEM_PROMPT}]
+
+
+def chat(message, history):
+    clean_history = [{"role": h["role"], "content": h["content"]} for h in history]
+    messages = system + clean_history + [{"role": "user", "content": message}]
+    response = openai.chat.completions.create(model=MODEL_NAME, messages=messages, tools=tools)
+    while response.choices[0].finish_reason == "tool_calls":
+        assistant_message = response.choices[0].message
+        results = handle_tool_calls(assistant_message.tool_calls)
+        messages.append({
+            "role": "assistant",
+            "content": assistant_message.content or "",
+            "tool_calls": [
+                {
+                    "id": tc.id,
+                    "type": "function",
+                    "function": {"name": tc.function.name, "arguments": tc.function.arguments},
+                }
+                for tc in assistant_message.tool_calls
+            ],
+        })
+        messages.extend(results)
+        response = openai.chat.completions.create(model=MODEL_NAME, messages=messages, tools=tools)
+    return response.choices[0].message.content
+
+
+if __name__ == "__main__":
+    gr.ChatInterface(
+        chat,
+        examples=EXAMPLES,
+        cache_examples=False,
+        title="Digital Twin",
+        description="Talk to my AI twin about my career",
+        chatbot=gr.Chatbot(show_label=False),
+    ).launch(css=CSS, js=JS, theme=gr.themes.Base())
